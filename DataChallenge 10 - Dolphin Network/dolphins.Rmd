@@ -1,0 +1,281 @@
+---
+title: "Dolphin Network"
+author: "Riccardo Santarossa"
+date: "2026-11-24"
+editor_options: 
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=FALSE, warning=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache=TRUE)
+```
+
+
+```{r message=FALSE, warning=FALSE}
+library(tidygraph)
+library(ggraph)
+library(igraph)
+library(corrplot)
+```
+
+```{r message=FALSE, warning=FALSE}
+
+#rappresentazione grafica 
+graphNodes = read.csv("data/dolphin_nodes.csv")
+graphEdges = read.csv("data/dolphin_edges.csv")
+
+dolphinGraph = tbl_graph(nodes = graphNodes, edges = graphEdges, directed = FALSE)
+
+#rappresentazione grafica principale
+set_graph_style()
+ggraph(dolphinGraph) +
+  geom_edge_link() +
+  geom_node_point(aes(color = sex)) 
+
+```
+
+**Punto 1: I legami**
+
+Per determinare le tipologie di legame presenti tra i delfini, assumiamo, senza assegnare randomicamente i valori relativi alla tipologia del legame, che i delfini siano eterosessuali, quindi considero un legame tra delfini di sesso diverso come amore. Tale assunzione è necessaria in quanto non vi sono possibilità (diverse dal random) di assegnare la tipologia di legame con un senso.
+
+```{r message=FALSE, warning=FALSE}
+
+#aggiunta ID e conversione a carattere
+graphNodesIDs = graphNodes |> 
+  mutate(id = 1:nrow(graphNodes)) |>
+  filter(sex != "U")
+
+#suddivisione dei legami
+xSex = graphNodesIDs$sex[match(graphEdges$x, graphNodesIDs$id)]
+ySex = graphNodesIDs$sex[match(graphEdges$y, graphNodesIDs$id)]
+
+#suddivisione archi
+sameSexEdges = graphEdges[which(xSex == ySex),]
+differentSexEdges = graphEdges[which(xSex != ySex),]
+
+#grafi distinti
+sameSexGraph = tbl_graph(nodes = graphNodes, edges = sameSexEdges, directed = FALSE)
+differentSexGraph = tbl_graph(nodes = graphNodes, edges = differentSexEdges, directed = FALSE)
+
+#plot dei grafi
+set_graph_style()
+ggraph(sameSexGraph) +
+  geom_edge_link() +
+  geom_node_point(aes(color = sex)) +
+  geom_node_text(aes(label = name), repel=TRUE)
+
+ggraph(differentSexGraph) +
+  geom_edge_link() +
+  geom_node_point(aes(color = sex)) + 
+  geom_node_text(aes(label = name), repel=TRUE)
+
+```
+
+Il primo del due grafi mostra quindi, secondo le nostre assunzoni, i legami di amicizia tra i delfini, in quanto il grafo viene diviso in tre componenti, quella relativa alle amicizie maschili, quella relativa alle amicizie femminili e i delfini che non intrattengono legami di amicizia. **Non** sono stati consderati i deflini dei quali non si conosce il sesso, ovvero quelli indicati da una U.
+
+Aggiungendo i nomi ai nodi, seppur perdendo un po' di chiarezza nel grafo si può notare come ci sia una coppia *separata* dagli altri, ovvero quella formata da DN21 e Wave. Dato che entrambi i delfini non intrattengono legami con altri di sesso opposto, per loro si può assumere con più certezza che siano effettivamente una coppia.
+
+**Punto 2.1: Degree Centrality**
+
+
+```{r message=FALSE, warning=FALSE}
+
+#calcolo delle misure di centralità e divisione tra maschi e femmine
+maleDolphins = graphNodes |> filter(sex == "M") |> select(name)
+femaleDolphins = graphNodes |> filter(sex == "F") |> select(name)
+
+#degree centrality
+#funzione parametrica per il calcolo della centralità
+computeCentrality = function(centralityType, setSex){
+  centralityMeasure = degree(dolphinGraph, mode = centralityType)
+  centralityList = as.list(centralityMeasure)
+  centralityBySex = centralityList[names(centralityList) %in% setSex$name]
+  return(centralityBySex)
+}
+
+#IN DEGREE - DIVISIONE
+inMaleCentrality = computeCentrality("in", maleDolphins)
+inFemaleCentrality = computeCentrality("in", femaleDolphins)
+  
+unlist(inMaleCentrality)
+unlist(inFemaleCentrality)
+
+#OUT DEGREE - DIVISIONE
+outMaleCentrality = computeCentrality("out", maleDolphins)
+outFemaleCentrality = computeCentrality("out", femaleDolphins)
+
+unlist(outMaleCentrality)
+unlist(outFemaleCentrality)
+
+#TOTAL DEGREE - DIVISIONE
+totalMaleCentrality = computeCentrality("total", maleDolphins)
+totalFemaleCentrality = computeCentrality("total", femaleDolphins)
+
+unlist(totalMaleCentrality)
+unlist(totalFemaleCentrality)
+
+#rappresentazione sintetica (centralità media divisa tra maschi e femmine)
+maleStats = data.frame(
+  Sex = "M", 
+  MeanInDegreeCentrality = mean(unlist(inMaleCentrality)),
+  MeanOutDegreeCentrality = mean(unlist(outMaleCentrality)),
+  MeanTotalDegreeCenrtality = mean(unlist(totalMaleCentrality))
+)
+
+femaleStats = data.frame(
+  Sex = "F", 
+  MeanInDegreeCentrality = mean(unlist(inFemaleCentrality)),
+  MeanOutDegreeCentrality = mean(unlist(outFemaleCentrality)),
+  MeanTotalDegreeCenrtality = mean(unlist(totalFemaleCentrality))
+)
+
+degreeCentralityDF = rbind(maleStats, femaleStats)
+degreeCentralityDF
+```
+
+Possiamo notare come, per quanto riguarda la *degree centrality*, i delfini di sesso femminile ottengano valori di centralità migliori di quelli maschili, sebbene di poco. Dato che si tratta di un grafo *non orientato*, i valori medi delle tre centralità risultano uguali in quanto non ci sono informazioni sulla direzionalità degli archi. Le tre misure sono state calcolate comunque per completezza.
+
+
+**Punto 2.2: Closeness Centrality**
+
+```{r message=FALSE, warning=FALSE}
+
+#calcolo della closeness centrality e divisione tra maschi e femmine
+maleDolphins = graphNodes |> filter(sex == "M") |> select(name)
+femaleDolphins = graphNodes |> filter(sex == "F") |> select(name)
+
+closenessCentrality = closeness(dolphinGraph)
+closenessCentralityList = as.list(closenessCentrality)
+
+closenessCentrality
+
+#closeness maschile e femminile
+maleCloseness = closenessCentralityList[names(closenessCentralityList) %in% maleDolphins$name]
+femaleCloseness = closenessCentralityList[names(closenessCentralityList) %in% femaleDolphins$name]
+
+#rappresentazione
+unlist(maleCloseness)
+unlist(femaleCloseness)
+
+maleClosenessStats = data.frame(
+  Sex = "M",
+  MeanClosenessCentrality = mean(unlist(maleCloseness))
+)
+
+femaleClosenessStats = data.frame(
+  Sex = "F",
+  MeanClosenessCentrality = mean(unlist(femaleCloseness))
+)
+
+closenessDF = rbind(maleClosenessStats, femaleClosenessStats)
+closenessDF
+```
+
+Anche nella metrica di *closeness centrality*, seppur con poco margine, i delfini femmina ottengono un punteggio più elevato.
+
+
+**Punto 2.3: Betweenness Centrality**
+
+```{r message=FALSE, warning=FALSE}
+
+#calcolo di betweenness centrality e suddivisione tra maschi e femmine
+maleDolphins = graphNodes |> filter(sex == "M") |> select(name)
+femaleDolphins = graphNodes |> filter(sex == "F") |> select(name)
+
+betweennessCentrality = betweenness(dolphinGraph)
+betweennessCentralityList = as.list(betweennessCentrality)
+
+betweennessCentrality
+
+#betweenness maschile e femminile
+maleBetweenness = betweennessCentralityList[names(betweennessCentralityList) %in% maleDolphins$name]
+femaleBewteenness = betweennessCentralityList[names(betweennessCentralityList) %in% femaleDolphins$name]
+
+#rappresentazione
+unlist(maleBetweenness)
+unlist(femaleBewteenness)
+
+maleBetweennessStats = data.frame(
+  Sex = "M",
+  MeanBetweennessCentrality = mean(unlist(maleBetweenness)),
+  MaxBetweennessCentrality = max(unlist(maleBetweenness))
+)
+
+femaleBetweennessStats = data.frame(
+  Sex = "F",
+  MeanBetweennessCentrality = mean(unlist(femaleBewteenness)),
+  MaxBetweennessCentrality = max(unlist(femaleBewteenness))
+)
+
+betweennessDF = rbind(maleBetweennessStats, femaleBetweennessStats)
+betweennessDF
+```
+
+I delfini femmina continuano ad ottenere punteggi migliori: nel caso della *betweenness centrality* il divario aumenta ulteriormente. La centralità massima dei delfini femmina risulta essere molto più alta di quella dei delfini maschi: ciò significa che molti legami femminili sono accomunati da una stessa delfina, in quanto con la betweenness si misura quanto un nodo sia "distruttivo" se rimosso dalla rete, nel senso che interromperebbe molti collegamenti.
+
+**Punto 2.4: PageRank**
+
+```{r message=FALSE, warning=FALSE}
+
+#calcolo del PageRank e suddivisione tra maschi e femmine
+maleDolphins = graphNodes |> filter(sex == "M") |> select(name)
+femaleDolphins = graphNodes |> filter(sex == "F") |> select(name)
+
+pageRankCentrality = page_rank(dolphinGraph)$vector
+pageRankCentralityList = as.list(pageRankCentrality)
+
+pageRankCentrality
+
+#page rank maschile e femminile
+malePageRank = pageRankCentralityList[names(pageRankCentralityList) %in% maleDolphins$name]
+femalePageRank = pageRankCentralityList[names(pageRankCentralityList) %in% femaleDolphins$name]
+
+#rappresentazione
+unlist(malePageRank)
+unlist(femalePageRank)
+
+malePageRankStats = data.frame(
+  Sex = "M",
+  MeanPageRank = mean(unlist(malePageRank))
+)
+
+femalePageRankStats = data.frame(
+  Sex = "F",
+  MeanPageRank = mean(unlist(femalePageRank))
+)
+
+pageRankDF = rbind(malePageRankStats, femalePageRankStats)
+pageRankDF
+
+```
+
+Anche per quanto riguarda il *PageRank* i delfini femmina ottengono punteggi medi più alti.
+
+Possiamo quindi affermare come le femmine abbiano una centralità maggiore all'interno della rete dei legami tra delfini: sono quindi più "importanti" all'interno del gruppo.
+
+
+**Punto 3: Correlazione tra le misure di centralità** 
+
+```{r message=FALSE, warning=FALSE}
+
+#utilizzo di CorrPlot per rappresentare la correlazione tra le misure di centralità
+
+#dataframe con le 4 misure
+centralityDF = data.frame(
+  DegreeCentrality = degree(dolphinGraph, mode = "total"),
+  ClosenessCentrality = closenessCentrality,
+  BetweennessCentrality = betweennessCentrality,
+  PageRank = pageRankCentrality)
+
+centralityMatrix = as.matrix(centralityDF)
+
+#matrice di correlazione e successivo corrPlot
+correlationMatrix = cor(centralityMatrix, method = "pearson")
+
+corrplot(correlationMatrix, method = "color")
+corrplot(correlationMatrix, method = "number")
+```
+
+Dai due grafici ottenuti con l'utilizzo di *corrplot* possiamo notare come le 4 misure di centralità abbiano un'elevato coefficiente di correlazione di Pearson, sempre superiore a 0.5 .
+
+Il valore più elevato si riscontra tra *PageRank* e *degree centrality*, pari a 0.98, indicando una fortissima correlazione positiva, prossima al valore massimo di 1.
