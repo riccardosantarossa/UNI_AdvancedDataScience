@@ -1,0 +1,245 @@
+---
+title: "European Gas Network"
+author: "Riccardo Santarossa"
+date: "2026-12-03"
+output: html_document
+editor_options: 
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
+```
+
+```{r message=FALSE, warning=FALSE}
+#inizializzazione librerie
+library(XML)
+library(xml2)
+library(ggraph)
+library(igraph)
+library(lpSolve)
+library(lpSolveAPI)
+library(tidyverse)
+```
+
+```{r message=FALSE, warning=FALSE}
+
+#manipolazione file XML
+xmlFile = read_xml("https://users.dimi.uniud.it/~massimo.franceschet/ns/plugandplay/challenges/gas/gas.xml")
+write_xml(xmlFile, "data/gasNetwork.xml")
+
+#lettura del grafo da XML
+gasNetworkGraph = read_graph("data/gasNetwork.xml", format = "graphml")
+
+#rappresentazione grafo
+set_graph_style()
+ggraph(gasNetworkGraph, layout = "fr") +
+  geom_edge_link() +
+  geom_node_point() +
+  geom_node_label(aes(label = short_name), repel = TRUE)
+
+```
+
+```{r message=FALSE, warning=FALSE, echo=FALSE}
+#frammento contenente le funzioni ausiliarie di calcolo della matrice di adiacenza, della network power
+#e della regolarizzabilià (funzioni il cui codice è quello delle slides)
+
+#matrice di incidenza
+make_incidence = function(g) {
+  n = vcount(g)
+  m = ecount(g)
+  # get edges as a matrix
+  E = ends(g, E(g), names = FALSE) #non considero i nomi dei nodi ma solo il loro indice numerico
+  B = matrix(0, nrow = n, ncol = m)
+  # build incidence matrix
+  for (i in 1:m) {
+    B[E[i,1], i] = 1
+    B[E[i,2], i] = 1
+  }  
+  
+  #rimetto i nomi che non consideravo 
+  if (!is.null(V(g)$name)) {
+    rownames(B) = V(g)$name
+  }
+  
+  return(B)
+}
+
+regularify = function (g, incidenceMat) {
+  n = vcount(g)
+  m = ecount(g)
+  # objective function
+  obj = rep(0, m + 1)
+  # constraint matrix
+  con = cbind(incidenceMat, rep(-1, n))
+  # direction of constraints
+  dir = rep("=", n)
+  # right hand side terms
+  rhs = -degree(g)
+  # solve the LP problem
+  sol = lp("max", obj, con, dir, rhs)
+  # get solution
+  if (sol$status == 0) {
+    s = sol$solution
+    # weights
+    w = s[1:m] + 1
+    # weighted degree
+    d = s[m+1]
+  }
+  # return the solution
+  if (sol$status == 0) {
+    return(list(weights = w, degree = d)) 
+  }
+  else {
+    return(NULL)   
+  }
+}
+
+power = function(A, t) {
+  n = dim(A)[1];
+  # x_2k
+  x0 = rep(0, n);
+  # x_2k+1
+  x1 = rep(1, n);
+  # x_2k+2
+  x2 = rep(1, n);
+  diff = 1
+  eps = 1/10^t;
+  iter = 0;
+  while (diff > eps) {
+    x0 = x1;
+    x1 = x2;
+    x2 = (1/x2) %*% A;
+    diff = sum(abs(x2 - x0));
+    iter = iter + 1;
+  } 
+  # it holds now: alpha x2 = (1/x2) A
+  alpha = ((1/x2) %*% A[,1]) / x2[1];
+  # hence sqrt(alpha) * x2 = (1/(sqrt(alpha) * x2)) A
+  x2 = sqrt(alpha) %*% x2;
+  return(list(vector = as.vector(x2), iter = iter))
+}  
+```
+
+### Calcolo della Katz Centrality
+
+Per calcolare la Katz Centrality utilizzo lo stesso *damping factor* visto a lezione, ovvero 
+
+$$
+ \alpha = \frac{0.85}{max(|\lambda|)}
+$$
+
+
+```{r message=FALSE, warning=FALSE}
+
+#calcolo della centralità di Katz
+
+#damping factor ottenuto dagli autovalori
+adjMatrix = as_adjacency_matrix(gasNetworkGraph)
+eigenValues = eigen(adjMatrix)$values
+alphaValue = 0.85 / max(abs(eigenValues))
+
+#centrality
+katzCentrality = alpha_centrality(gasNetworkGraph, alpha = alphaValue, exo = 1)
+
+#rappresentazione sintetica della centrality
+katzList = as.list(katzCentrality)
+katzCentralityDF = data.frame(
+  Country = names(katzList), 
+  Centrality = unlist(katzCentrality, use.names = FALSE),
+  row.names = NULL)
+
+katzCentralityDF
+
+```
+
+### Calcolo della Network Power
+
+Per calcolare la network power controllo prima che il grafo sia regolarizzabile e di conseguenza applico la funzione vista a lezione per il calcolo di power. Se il grafo non dovesse risultare regolarizzabile allora effettuo prima una **perturbazione**
+
+```{r message=FALSE, warning=FALSE}
+
+#calcolo della network power
+incidenceMatrix = make_incidence(gasNetworkGraph)
+
+#controllo se il grafo è regolarizzabile
+regularify(gasNetworkGraph, incidenceMatrix)
+
+```
+
+Il grafo **non** è regolarizzabile quindi per calcolare la misura di power utilizzo la *perturbazione*. Per completezza calcolo entrambe le perturbazioni, sia quella diagonale che quella completa con gli stessi parametri visti a lezione.
+
+```{r message=FALSE, warning=FALSE}
+
+#matrice di adiacenza
+adjMat = as_adjacency_matrix(gasNetworkGraph)
+
+#perturbazione diagonale
+epsilon = 0.05
+diagPerturbation = adjMat + diag(epsilon, vcount(gasNetworkGraph))
+
+#perturbazione completa
+fullPerturbation = adjMat + epsilon
+
+#calcolo del power con la perturbazione completa (meno iterazioni)
+powerMeasure = power(fullPerturbation,6)
+powerMeasureDF = data.frame(Country = names(katzList), Power = powerMeasure$vector)
+
+powerMeasureDF 
+```
+
+Affianco ora le misure di Centrality a quelle di Power per identificare quali nazioni sono *potenti* ma *poco centrali* e viceversa
+
+```{r message=FALSE, warning=FALSE}
+
+#dataframe comprensivo di centrality e power
+statsDF = inner_join(katzCentralityDF, powerMeasureDF)
+
+#ordinamento per Centrality
+statsDF |>
+  arrange(desc(Centrality)) |>
+  head(10)
+
+#ordinamento per Power
+statsDF |>
+  arrange(desc(Power)) |>
+  head(10)
+```
+
+Mantenendo l'attenzione sulle prime 10 possiamo ordinare il DataFrame sia secondo Centrality che secondo Power, per comprendere quali nazioni hanno una grande disparità tra Centrality e Power. 
+
+Ordinando secondo Power si può vedere come Germania, Italia e Austria abbiano valori di Power alti (rispettivamente il primo, secondo e sesto), ma contemporaneamente valori di Centrality bassi, in particolare l'Austria. Questi tre paesi possono quindi essere classificati come *potenti ma poco centrali*.
+
+Ordinando invece secondo Centrality notiamo che la Bielorussia, nonostante si trovi al primo posto per Centrality, ha un valore di Power relativamente basso, 1.85 rispetto al massimo di 5.31. Lo stesso ragionamento si può fare anche per la Moldavia, concludendo quindi che tali paesi sono *centrali ma poco potenti*.
+
+
+### Rappresentazione grafica delle reti
+
+Rappresentiamo infine la rete utilizzando le misure calcolate: gli archi del grafo verranno rappresentati con una larghezza relativa alla quantità di gas che trasporta quella connessione (il valore weight del grafo). Per i nodi invece si visualizzeranno prima con dimensione relativa alla centralità, e successivamente con dimensione relativa alla potenza.
+
+```{r message=FALSE, warning=FALSE}
+
+#aggiungo due attributi, centrality e power ad ogni nodo
+V(gasNetworkGraph)$centralityValue = statsDF$Centrality
+V(gasNetworkGraph)$powerValue = statsDF$Power
+
+#rappresentazione dei due grafi
+
+#centrality
+set_graph_style()
+ggraph(gasNetworkGraph, layout = "fr") +
+  geom_edge_link(aes(edge_width = weight), color = "#778DA9") +
+  geom_node_point(aes(size = centralityValue), color = "#0077B6") +
+  geom_node_label(aes(label = short_name), repel = TRUE) + 
+  labs(title = "Gas Network based on Centrality measure")
+
+
+#power
+set_graph_style()
+ggraph(gasNetworkGraph, layout = "fr") +
+  geom_edge_link(aes(edge_width = weight), color = "#778DA9") +
+  geom_node_point(aes(size = powerValue), color = "#E85D04") +
+  geom_node_label(aes(label = short_name), repel = TRUE) + 
+  labs(title = "Gas Network based on Power measure")
+```
+
