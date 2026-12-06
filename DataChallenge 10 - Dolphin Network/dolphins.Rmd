@@ -28,7 +28,7 @@ dolphinGraph = tbl_graph(nodes = graphNodes, edges = graphEdges, directed = FALS
 
 #rappresentazione grafica principale
 set_graph_style()
-ggraph(dolphinGraph) +
+ggraph(dolphinGraph, layout = "fr") +
   geom_edge_link() +
   geom_node_point(aes(color = sex)) 
 
@@ -59,12 +59,12 @@ differentSexGraph = tbl_graph(nodes = graphNodes, edges = differentSexEdges, dir
 
 #plot dei grafi
 set_graph_style()
-ggraph(sameSexGraph) +
+ggraph(sameSexGraph, layout = "fr") +
   geom_edge_link() +
   geom_node_point(aes(color = sex)) +
   geom_node_text(aes(label = name), repel=TRUE)
 
-ggraph(differentSexGraph) +
+ggraph(differentSexGraph, layout = "fr") +
   geom_edge_link() +
   geom_node_point(aes(color = sex)) + 
   geom_node_text(aes(label = name), repel=TRUE)
@@ -73,7 +73,7 @@ ggraph(differentSexGraph) +
 
 Il primo del due grafi mostra quindi, secondo le nostre assunzoni, i legami di amicizia tra i delfini, in quanto il grafo viene diviso in tre componenti, quella relativa alle amicizie maschili, quella relativa alle amicizie femminili e i delfini che non intrattengono legami di amicizia. **Non** sono stati consderati i deflini dei quali non si conosce il sesso, ovvero quelli indicati da una U.
 
-Aggiungendo i nomi ai nodi, seppur perdendo un po' di chiarezza nel grafo si può notare come ci sia una coppia *separata* dagli altri, ovvero quella formata da DN21 e Wave. Dato che entrambi i delfini non intrattengono legami con altri di sesso opposto, per loro si può assumere con più certezza che siano effettivamente una coppia.
+Aggiungendo i nomi ai nodi si può notare come ci sia una coppia *separata* dagli altri, ovvero quella formata da DN21 e Wave. Dato che entrambi i delfini non intrattengono legami con altri di sesso opposto, per loro si può assumere con più certezza che siano effettivamente una coppia.
 
 **Punto 2.1: Degree Centrality**
 
