@@ -1,0 +1,109 @@
+---
+title: "Interdisciplinarity and Autarchy in science"
+author: "Riccardo Santarossa"
+date: "2026-12-08"
+output: html_document
+editor_options: 
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
+```
+
+```{r message=FALSE, warning=FALSE}
+#inizializzazione librerie
+library(ggraph)
+library(igraph)
+library(lpSolve)
+library(lpSolveAPI)
+library(tidyverse)
+```
+
+### Punto 1
+
+Inizialmente, tramite le funzioni fornite, costruisco il grafo relativo alla rete di citazione tra le varie discipline scientifiche.
+
+```{r message=FALSE, warning=FALSE}
+
+#Lettura dell'input
+disc = scan("data/disciplines.txt", what = character(0), sep="\n")
+ndisc = length(disc)
+size_disc = scan("data/size.txt", what = numeric(0), sep="\n")
+flow = matrix(scan("data/flows.txt", what = numeric(0), sep=","), nrow = ndisc, ncol = ndisc)
+
+#costruzione della rete
+disciplineGraph = graph_from_adjacency_matrix(flow, mode = "undirected", weighted = TRUE)
+
+```
+
+Per capire quale tra le discipline è la più *self_cited* verifichiamo la diagonale della matrice di flusso: un flusso che da un nodo va verso se stesso, rappresenta le citazioni di una disciplina verso sè stessa.
+
+```{r message=FALSE, warning=FALSE}
+
+#abbinamento nome disciplina - flow citazioni
+
+#discipline citate da altre (tolgo il self-cite)
+cits = colSums(flow) - diag(flow)
+
+disciplineDF = data.frame(
+  Id = 1:ndisc,
+  Discipline = disc,
+  SelfCitations = diag(flow),
+  Citations = cits)
+
+disciplineDF |> head(10)
+
+```
+
+```{r}
+#discipline più auto-citate
+disciplineDF |>
+  arrange(desc(SelfCitationsSize)) |>
+  head(5)
+```
+
+Considerando l'auto-citazione, la disciplina più citata è la **medicina**, seguita dalla **fisica** e dalla **chimica**
+
+```{r}
+#discipline più citate 
+disciplineDF |>
+  arrange(desc(Citations)) |>
+  head(5)
+```
+
+Se invece consideriamo le citazioni "esterne", ottenute togliendo l'elemento diagonale dalla somma della colonna della matrice relativa ad ogni disciplina, vediamo come la disciplina più citatia sia le **scienze della vita**, seguite dalla **medicina** e dalle **scienze biomediche**.
+
+
+### Punto 2
+
+Calcoliamo ora i **flussi di citazioni** in entrata e uscita per ogni disciplina. Il flusso in **entrata** rappresenta il numero di citazioni ottenute dalla disciplina *i*, quindi la somma delle citazioni che come "destinazione" hanno *i*. Il flusso in **uscita** invece è rappresentato dalle citazioni che *i* fa verso le altre, quindi la somma delle citazioni che hanno come "sorgente" *i*.
+
+L'*in_flow* sarà quindi rappresentato dalla somma sulla colonna i-esima, mentre l'*out_flow* sarà rappresentato dalla somma sulla riga i-esima.
+
+Infine costruiamo la matrice dell'**expected flow** costruita con le formule presenti nel testo, facendo il prodotto matriciale tra i due vettori ottenuti, trasponendo *in_flow* per ottenere quindi una matrice quadrata da utilizzare successivamente. 
+
+```{r message=FALSE, warning=FALSE}
+
+#flusso in entrata e uscita per ogni disciplina
+inFlow = colSums(flow)
+outFlow = rowSums(flow)
+totalFlow = sum(flow)
+
+#expected flow e matrice
+expectedFlow = (outFlow %*% t(inFlow)) / totalFlow
+```
+
+### Punto 3
+
+Per la *normalizzazione* e la visualizzazione della rete normalizzata, utilizzo il G-Test.
+
+```{r message=FALSE, warning=FALSE}
+
+#matrice normalizzata e rete normalizzata
+normalizedFlowMatrix = flow %*% (log(flow/expectedFlow))
+normalizedNetwork = graph_from_adjacency_matrix(normalizedFlowMatrix, mode = "directed", weighted = TRUE)
+
+#rappresento quindi la rete considerando quello 
+```
+
