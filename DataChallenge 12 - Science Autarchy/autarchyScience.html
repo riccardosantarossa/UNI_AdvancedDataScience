@@ -406,14 +406,14 @@ disciplineDF |&gt; head(10)</code></pre>
 ## 10 10                  COMPUTER SCIENCES      668669.8  482215.1</code></pre>
 <pre class="r"><code>#discipline più auto-citate
 disciplineDF |&gt;
-  arrange(desc(SelfCitationsSize)) |&gt;
+  arrange(desc(SelfCitations)) |&gt;
   head(5)</code></pre>
-<pre><code>##   Id                         Discipline SelfCitationsSize Citations
-## 1  9                  CLINICAL MEDICINE           8482322   3270959
-## 2 25      PHYSICS AND MATERIALS SCIENCE           6163359   2098398
-## 3  7 CHEMISTRY AND CHEMICAL ENGINEERING           4352713   1959569
-## 4  3                BASIC LIFE SCIENCES           3456087   3474212
-## 5  6                BIOMEDICAL SCIENCES           2356196   2470856</code></pre>
+<pre><code>##   Id                         Discipline SelfCitations Citations
+## 1  9                  CLINICAL MEDICINE       8482322   3270959
+## 2 25      PHYSICS AND MATERIALS SCIENCE       6163358   2098398
+## 3  7 CHEMISTRY AND CHEMICAL ENGINEERING       4352712   1959569
+## 4  3                BASIC LIFE SCIENCES       3456087   3474212
+## 5  6                BIOMEDICAL SCIENCES       2356196   2470856</code></pre>
 <p>Considerando l’auto-citazione, la disciplina più citata è la
 <strong>medicina</strong>, seguita dalla <strong>fisica</strong> e dalla
 <strong>chimica</strong></p>
@@ -421,18 +421,52 @@ disciplineDF |&gt;
 disciplineDF |&gt;
   arrange(desc(Citations)) |&gt;
   head(5)</code></pre>
-<pre><code>##   Id                         Discipline SelfCitationsSize Citations
-## 1  3                BASIC LIFE SCIENCES           3456087   3474212
-## 2  9                  CLINICAL MEDICINE           8482322   3270959
-## 3  6                BIOMEDICAL SCIENCES           2356196   2470856
-## 4 25      PHYSICS AND MATERIALS SCIENCE           6163359   2098398
-## 5  7 CHEMISTRY AND CHEMICAL ENGINEERING           4352713   1959569</code></pre>
+<pre><code>##   Id                         Discipline SelfCitations Citations
+## 1  3                BASIC LIFE SCIENCES       3456087   3474212
+## 2  9                  CLINICAL MEDICINE       8482322   3270959
+## 3  6                BIOMEDICAL SCIENCES       2356196   2470856
+## 4 25      PHYSICS AND MATERIALS SCIENCE       6163358   2098398
+## 5  7 CHEMISTRY AND CHEMICAL ENGINEERING       4352712   1959569</code></pre>
 <p>Se invece consideriamo le citazioni “esterne”, ottenute togliendo
 l’elemento diagonale dalla somma della colonna della matrice relativa ad
 ogni disciplina, vediamo come la disciplina più citatia sia le
 <strong>scienze della vita</strong>, seguite dalla
 <strong>medicina</strong> e dalle <strong>scienze
 biomediche</strong>.</p>
+</div>
+<div id="punto-2" class="section level3">
+<h3>Punto 2</h3>
+<p>Calcoliamo ora i <strong>flussi di citazioni</strong> in entrata e
+uscita per ogni disciplina. Il flusso in <strong>entrata</strong>
+rappresenta il numero di citazioni ottenute dalla disciplina <em>i</em>,
+quindi la somma delle citazioni che come “destinazione” hanno
+<em>i</em>. Il flusso in <strong>uscita</strong> invece è rappresentato
+dalle citazioni che <em>i</em> fa verso le altre, quindi la somma delle
+citazioni che hanno come “sorgente” <em>i</em>.</p>
+<p>L’<em>in_flow</em> sarà quindi rappresentato dalla somma sulla
+colonna i-esima, mentre l’<em>out_flow</em> sarà rappresentato dalla
+somma sulla riga i-esima.</p>
+<p>Infine costruiamo la matrice dell’<strong>expected flow</strong>
+costruita con le formule presenti nel testo, facendo il prodotto
+matriciale tra i due vettori ottenuti, trasponendo <em>in_flow</em> per
+ottenere quindi una matrice quadrata da utilizzare successivamente.</p>
+<pre class="r"><code>#flusso in entrata e uscita per ogni disciplina
+inFlow = colSums(flow)
+outFlow = rowSums(flow)
+totalFlow = sum(flow)
+
+#expected flow e matrice
+expectedFlow = (outFlow %*% t(inFlow)) / totalFlow</code></pre>
+</div>
+<div id="punto-3" class="section level3">
+<h3>Punto 3</h3>
+<p>Per la <em>normalizzazione</em> e la visualizzazione della rete
+normalizzata, utilizzo il G-Test.</p>
+<pre class="r"><code>#matrice normalizzata e rete normalizzata
+normalizedFlowMatrix = flow %*% (log(flow/expectedFlow))
+normalizedNetwork = graph_from_adjacency_matrix(normalizedFlowMatrix, mode = &quot;directed&quot;, weighted = TRUE)
+
+#rappresento quindi la rete considerando quello </code></pre>
 </div>
 
 

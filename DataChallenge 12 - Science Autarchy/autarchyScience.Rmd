@@ -59,7 +59,7 @@ disciplineDF |> head(10)
 ```{r}
 #discipline più auto-citate
 disciplineDF |>
-  arrange(desc(SelfCitationsSize)) |>
+  arrange(desc(SelfCitations)) |>
   head(5)
 ```
 
@@ -96,7 +96,7 @@ expectedFlow = (outFlow %*% t(inFlow)) / totalFlow
 
 ### Punto 3
 
-Per la *normalizzazione* e la visualizzazione della rete normalizzata, utilizzo il G-Test.
+Per la *normalizzazione* e la visualizzazione della rete normalizzata utilizzo il G-Test. Verranno rappresentate due reti, la prima rappresenta le discipline per le quali il flusso di citazioni reale è **superiore** a quello previsto, ovvero F > E, nel secondo caso invece verranno rappresentate le discipline per le quali il flusso reale di citazioni è minore di quello previsto, ovvero F < E.
 
 ```{r message=FALSE, warning=FALSE}
 
@@ -104,6 +104,24 @@ Per la *normalizzazione* e la visualizzazione della rete normalizzata, utilizzo 
 normalizedFlowMatrix = flow %*% (log(flow/expectedFlow))
 normalizedNetwork = graph_from_adjacency_matrix(normalizedFlowMatrix, mode = "directed", weighted = TRUE)
 
-#rappresento quindi la rete considerando quello 
+#rappresentazione delle discipline con flusso di citazioni maggiore del previsto
+higherFlow = flow
+higherFlow[flow <= expectedFlow] = 0
+
+higherFlowGraph = graph_from_adjacency_matrix(higherFlow, mode = "directed", weighted = TRUE)
+ggraph(higherFlowGraph, layout = "auto") +
+  geom_node_point(color = "#2B5C8F") +
+  geom_edge_link(color = "#7F8C8D66") +
+  labs(title = "Disciplines with higher than expected citation flow")
+
+#rappresentazione delle discipline con flusso di citazioni minore del previsto
+lowerFlow = flow
+lowerFlow[flow >= expectedFlow] = 0
+
+lowerFlowGraph = graph_from_adjacency_matrix(lowerFlow, mode = "directed", weighted = TRUE)
+ggraph(higherFlowGraph, layout = "auto") +
+  geom_node_point(color = "#2B5C8F") +
+  geom_edge_link(color = "#7F8C8D66") +
+  labs(title = "Disciplines with lower than expected citation flow")
 ```
 
