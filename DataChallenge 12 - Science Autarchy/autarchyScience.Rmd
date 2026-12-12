@@ -15,14 +15,14 @@ knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
 #inizializzazione librerie
 library(ggraph)
 library(igraph)
+library(tidyverse)
 library(lpSolve)
 library(lpSolveAPI)
-library(tidyverse)
 ```
 
 ### Punto 1
 
-Inizialmente, tramite le funzioni fornite, costruisco il grafo relativo alla rete di citazione tra le varie discipline scientifiche.
+Inizialmente, tramite le funzioni fornite, costruisco la matrice del flusso di citazioni tra le discipline e la rete relativa alle connessioni tra discipline, che verrà utilizzata nella parte finale.
 
 ```{r message=FALSE, warning=FALSE}
 
@@ -32,8 +32,7 @@ ndisc = length(disc)
 size_disc = scan("data/size.txt", what = numeric(0), sep="\n")
 flow = matrix(scan("data/flows.txt", what = numeric(0), sep=","), nrow = ndisc, ncol = ndisc)
 
-#costruzione della rete
-disciplineGraph = graph_from_adjacency_matrix(flow, mode = "undirected", weighted = TRUE)
+disciplineGraph = graph_from_adjacency_matrix(flow, mode = "directed", weighted = TRUE)
 
 ```
 
@@ -81,7 +80,7 @@ Calcoliamo ora i **flussi di citazioni** in entrata e uscita per ogni disciplina
 
 L'*in_flow* sarà quindi rappresentato dalla somma sulla colonna i-esima, mentre l'*out_flow* sarà rappresentato dalla somma sulla riga i-esima.
 
-Infine costruiamo la matrice dell'**expected flow** costruita con le formule presenti nel testo, facendo il prodotto matriciale tra i due vettori ottenuti, trasponendo *in_flow* per ottenere quindi una matrice quadrata da utilizzare successivamente. 
+Infine costruiamo la matrice dell'**expected flow** facendo il prodotto matriciale tra i due vettori ottenuti, trasponendo *in_flow* per ottenere quindi una matrice quadrata da utilizzare successivamente. 
 
 ```{r message=FALSE, warning=FALSE}
 
@@ -96,32 +95,78 @@ expectedFlow = (outFlow %*% t(inFlow)) / totalFlow
 
 ### Punto 3
 
-Per la *normalizzazione* e la visualizzazione della rete normalizzata utilizzo il G-Test. Verranno rappresentate due reti, la prima rappresenta le discipline per le quali il flusso di citazioni reale è **superiore** a quello previsto, ovvero F > E, nel secondo caso invece verranno rappresentate le discipline per le quali il flusso reale di citazioni è minore di quello previsto, ovvero F < E.
+Per la *normalizzazione* e la visualizzazione della rete normalizzata utilizzo il G-Test. Considero solo i flussi **positivi** ottenuti dopo il G-Test, i quali rappresentano che una disciplina cita un'altra un numero di volte superiore rispetto alle aspettative. I flussi negativi, in questo caso, rappresentano un numero di citazioni minori a quelle attese, quindi, al fine della rappresentazione della rete normalizzata, non sono significativi e creerebbero inquinamento visivo nel grafo. 
+
+Per rappresentare al meglio gli archi e comprendere l'entità del flusso di citazioni, i valori dei flussi verranno *scalati* in quanto rappresentano lo spessore degli archi, che altrimenti risulterebbero troppo spessi e illeggibili. I nodi, rappresentanti le discipline, sono etichettati con l'id corrispondente alla disciplina nel DataFrame ottenuto al punto precedente.
 
 ```{r message=FALSE, warning=FALSE}
 
-#matrice normalizzata e rete normalizzata
-normalizedFlowMatrix = flow %*% (log(flow/expectedFlow))
+#matrice normalizzata senza autocitazioni che non forniscono informazioni utili in questo punto
+#i valori di flussi negativi vengono posti a 0 per non far generare l'arco tra quelle due discipline
+normalizedFlowMatrix = flow * (log(flow/expectedFlow))
+normalizedFlowMatrix[normalizedFlowMatrix < 0] = 0
+diag(normalizedFlowMatrix) = 0
+
 normalizedNetwork = graph_from_adjacency_matrix(normalizedFlowMatrix, mode = "directed", weighted = TRUE)
 
-#rappresentazione delle discipline con flusso di citazioni maggiore del previsto
-higherFlow = flow
-higherFlow[flow <= expectedFlow] = 0
+#assegno l'Id alla disciplina per confrontarla
+V(normalizedNetwork)$id = disciplineDF$Id
 
-higherFlowGraph = graph_from_adjacency_matrix(higherFlow, mode = "directed", weighted = TRUE)
-ggraph(higherFlowGraph, layout = "auto") +
-  geom_node_point(color = "#2B5C8F") +
-  geom_edge_link(color = "#7F8C8D66") +
-  labs(title = "Disciplines with higher than expected citation flow")
+#rappresentazione
+ggraph(normalizedNetwork, layout = "auto") +
+  geom_edge_arc(aes(width = weight, color = weight),
+    strength = 0.2,                                    
+    arrow = arrow(length = unit(2.5, "mm"), type = "closed"),
+    end_cap = circle(4.5, "mm"),                      
+    alpha = 0.7) +
+  geom_node_point(size = 9, shape = 21, fill = "#2563EB", color = "white") +
+  geom_node_text(aes(label = id), color = "white") +
+  scale_edge_color_gradient(low = "#38BDF8", high = "#F43F5E") +
+  scale_edge_width(range = c(0.2, 3), guide = "none") +
+  labs(title = "Normalized G-Test network", subtitle = "Edges width and color proportional to weight") +
+  theme_void()
 
-#rappresentazione delle discipline con flusso di citazioni minore del previsto
-lowerFlow = flow
-lowerFlow[flow >= expectedFlow] = 0
-
-lowerFlowGraph = graph_from_adjacency_matrix(lowerFlow, mode = "directed", weighted = TRUE)
-ggraph(higherFlowGraph, layout = "auto") +
-  geom_node_point(color = "#2B5C8F") +
-  geom_edge_link(color = "#7F8C8D66") +
-  labs(title = "Disciplines with lower than expected citation flow")
 ```
+
+### Punto 4
+
+Per capire quali discipline siano le più interdisciplinari utilizziamo la Rao Quadratic entropy: il valore Rao rappresenta **l'eterogeneità** di un nodo, che per i nostri scopi rappresenta l'interdisciplinarietà di quella disciplina scientifica. Un valore Rao alto (prossimo ad 1) rappresenta un nodo molto eterogeneo, di conseguenza una disciplina molto interdisciplinare. Con *interdisciplinare* intendiamo una materia che cita un numero molto elevato di discipline diverse da sè stessa.
+
+Per il calcolo di similarity e Rao Quadratic entropy utilizzo le formule presenti nel testo.
+
+```{r warning=FALSE, message=FALSE}
+
+#funzione per la Rao-quadratic entropy
+rao = function(p, D) {
+  x = diag(p) %*% D %*% diag(p)
+  return(sum(c(x)))
+}
+
+#calcolo della probabilità delle citazioni
+probMat = flow / rowSums(flow)
+
+#calcolo della global similarity
+alpha = 0.85 / max(abs(eigen(flow)$values))
+I = diag(1, vcount(disciplineGraph))
+similarityMatrix = solve(I - alpha * flow)
+similarityMatrix = similarityMatrix - diag(diag(similarityMatrix))
+
+#disanza -> 1 - Similarity
+distanceMatrix = 1 - similarityMatrix
+
+#Rao-Quadratic calcolata per righe (valore 1 tra i parametri)
+raoQuadraticScores = apply(probMat, 1, rao, D = distanceMatrix)
+
+#associo ad ogni valore il nome della disciplina
+raoScoresDF = data.frame(
+  DisciplineName = disc,
+  RaoQuadratic = raoQuadraticScores
+)
+
+raoScoresDF |>
+  arrange(desc(RaoQuadratic)) |>
+  head(10)
+```
+
+Una volta ordinati i Rao scores per le discipline, possiamo notare come le prime discipline siano *scienze politiche* ed *economia*. Il punteggio di scienze politiche è spiegabile data la varietà e la complessità dei fenomeni politici che analizza, economia invece comprende al suo interno sia aspetti matematici che aspetti sociali, la cui differenza di natura contribuisce ad alzare notevolmente lo score di interdisciplinarietà.
 
