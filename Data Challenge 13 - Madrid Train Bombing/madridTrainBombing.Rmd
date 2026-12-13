@@ -1,0 +1,171 @@
+---
+title: "Madrid Train Bombing Network"
+author: "Riccardo Santarossa"
+date: "2026-12-10"
+output: html_document
+editor_options: 
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
+```
+
+```{r message=FALSE, warning=FALSE}
+#inizializzazione librerie
+library(tidygraph)
+library(igraph)
+library(ggraph)
+library(tidyverse)
+```
+
+```{r message=FALSE, warning=FALSE}
+
+#lettura dei dati
+graphNodes = read.csv("data/nodes.csv")
+graphEdges = read.csv("data/ties.csv")
+
+terroristsTiesGraph = tbl_graph(nodes = graphNodes, edges = graphEdges, directed = TRUE)
+
+#rappresentazione della rete
+set.seed(16)
+ggraph(terroristsTiesGraph, layout = "fr") + 
+  geom_edge_link(alpha = 0.3, color = "gray40") + 
+  geom_node_point(size = 3, color = "#2a9d8f") + 
+  geom_node_text(aes(label = name), repel = TRUE, size = 2.5) +
+  theme_void()
+
+```
+
+### Punto 1
+
+Si vuole comprendere quali siano i terroristi con i valori di similarità più alti, per poi, successivamente, comprendere quali siano le celle terroristiche principali utilizzando il clustering (punto 2). Per calcolare la **similarity among pairs**, ovvero la similarità locale tra i vari terroristi, uso il coefficiente di Pearson, in quanto è una delle metriche viste a lezione per la similarity. 
+
+```{r message=FALSE, warning=FALSE}
+
+#similarity a partire dalla matrice di adiacenza del grafo
+graphMatrix = as_adjacency_matrix(terroristsTiesGraph, sparse = FALSE)
+
+#similarity among pairs con Pearson
+similarityAmongPairs = cor(graphMatrix, method = "pearson")
+
+#per comprendere i terroristi con la similarity maggiore, trasformo la matrice in un dataframe con i valori di similarity
+terroristMat = similarityAmongPairs
+terroristMat[lower.tri(terroristMat)] = NA
+diag(terroristMat) = NA
+
+similarTerroristsDF = as.data.frame(as.table(terroristMat))
+similarTerroristsDF = na.omit(similarTerroristsDF)
+names(similarTerroristsDF) = c("Terrorista_1", "Terrorista_2", "Coefficiente_Pearson")
+
+similarTerroristsDF |>
+  arrange(desc(Coefficiente_Pearson)) |>
+  head(10)
+
+#similmente otteniamo anche i terroristi più dissimili
+similarTerroristsDF |>
+  arrange(Coefficiente_Pearson) |>
+  head(10)
+
+```
+
+I terroristi più simili tra loro hanno coefficiente di Pearson molto prossimo ad 1 (utilizzo la funzione **near** per comprendere anche le coppie che verrebbero arrotondate dall'approssimazione), mentre i più dissimili hanno coefficiente di Pearson negativo (mi limito ai primi 10).
+
+Rappresentiamo con colori diversi nel grafo sia i terroristi più simili che quelli più dissimili per avere un'idea preliminare di come sono articolate le loro relazioni prima di utilizzare le tecniche di clustering e dissimilarity per evidenziare le celle terroristiche.
+
+```{r message=FALSE, warning=FALSE}
+
+#isolo i terroristi più simili e quelli più dissimili
+mostSimilarTerrorists = similarTerroristsDF |>
+  filter(near(Coefficiente_Pearson, 1)) |>
+  select(Terrorista_1, Terrorista_2) |>
+  unlist() |>
+  unique()
+
+mostDisSimilarTerrorists = similarTerroristsDF |>
+  filter(Coefficiente_Pearson < 0) |>
+  select(Terrorista_1, Terrorista_2) |>
+  unlist() |>
+  table() |>
+  sort(decreasing = TRUE) |>
+  head(10) |>
+  names()
+
+#etichetto target e vicini nel grafo
+V(terroristsTiesGraph)$role = 
+  ifelse(V(terroristsTiesGraph)$name %in% mostSimilarTerrorists, "MostSimilar", 
+                                     ifelse(V(terroristsTiesGraph)$name %in% mostDisSimilarTerrorists, "MostDissimilar", "Other"))
+
+#rappresentazione secondo i criteri sopra
+set.seed(16)
+ggraph(terroristsTiesGraph, layout = "fr") + 
+  geom_edge_link(alpha = 0.2, color = "gray40") + 
+  geom_node_point(aes(color = role), size = 3) + 
+  scale_color_manual(values = c("MostSimilar" = "#e63946",  "MostDissimilar" = "#2b5c8f", "Other"  = "gray85")) +
+  geom_node_text(aes(label = ifelse(role != "Other", name, "")), repel = TRUE, size = 3) +
+  labs(title = "Similarity among terrorists", subtitle = "Most Similar and Dissimilar terrorist in the network") +
+  theme_void()
+
+```
+
+### Punto 2
+
+Vogliamo ora evidenziare le *celle* terroristiche all'interno della rete, evidenziandole poi all'interno del grafo complessivo. 
+
+Per evidenziare le differenti celle, utilizzo il **clustering gerarchico**, in quanto si chiede di sfruttare le dissimilarities come *distanze*. Inizio quindi calcolando la matrice delle dissimilarità, convertendo in distanze ciò che ottengo e utilizzando poi la funzione **hclust** di con la metrica **complete link**.
+
+```{r message=FALSE, warning=FALSE}
+
+#gestisco i nodi non connessi a nulla e la diagonale (relazione di un terrorista con sè stesso)
+corMatrix = cor(graphMatrix, method = "pearson")
+corMatrix[is.na(corMatrix)] = 0
+diag(corMatrix) = 1
+
+#calcolo le dissimilarities e converto in distanze
+dissimilarityMatrix = 1 - corMatrix
+dissimilarityDistance = as.dist(dissimilarityMatrix)
+
+#utilizzo la metrica AVERAGE LINK
+clusters = hclust(dissimilarityDistance, method = "complete")
+
+#visualizzazione dei cluster
+plot(clusters, labels = FALSE, main = "Cluster Dendrogram") 
+```
+
+Alla luce del dendrogramma ottenuto, suddivido la rete in 6 cluster, in quanto a mio avviso includono al meglio le gerarchie visibili all'interno del dendrogramma stesso. I nodi isolati (quelli presenti alla sinistra del dendrogramma) hanno *correlazione nulla*, in quanto non sono collegati con nessun altro nodo del grafo. Per evidenziare questa proprietà attribuisco un colore di default diverso da tutti gli altri cluster ottenuti dal dendrogramma (normalmente verrebbero associati dalla complete link in quanto gli viene assegnato un valore di distanza default pari a 1, quindi accorpati alla componente principale).
+
+Infine, per visualizzare i cluster ottenuti, evidenzio con colori diversi nel grafo i componenti di ciascuno dei cluster.
+
+```{r message=FALSE, warning=FALSE}
+
+#palette per le varie celle
+palette = c(
+  "1" = "#e63946",
+  "2" = "#2b5c8f",
+  "3" = "#2a9d8f",
+  "4" = "#e9c46a",
+  "5" = "#f4a261",
+  "6" = "#8338ec",
+  "Isolated" = "gray70"
+)
+
+#assegno un attributo cluster per definire i colori
+cells <- as.character(cutree(clusters, k = 6))
+V(terroristsTiesGraph)$clust = ifelse(degree(terroristsTiesGraph) == 0, "Isolated", cells)
+
+
+#rappresentazione dei clusters nel grafo dei terroristi
+set.seed(16)
+ggraph(terroristsTiesGraph, layout = "fr") + 
+  geom_edge_link(alpha = 0.2, color = "gray40") + 
+  geom_node_point(aes(color = clust), size = 3.5) + 
+  scale_color_manual(values = palette, name = "Terrorist Cell") +
+  geom_node_text(aes(label = name), repel = TRUE, size = 2.5) +
+  labs(title = "Terrorist Cells on the Madrid Train Bombing network", subtitle = "Cells based on hierarchical clustering") +
+  theme_void()
+
+
+```
+
+
+
