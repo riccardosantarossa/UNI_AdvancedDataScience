@@ -1,0 +1,193 @@
+---
+title: "Disrupting the Madrid Train Bombing Network"
+author: "Riccardo Santarossa"
+date: "2026-12-13"
+output: html_document
+editor_options: 
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE)
+```
+
+```{r message=FALSE, warning=FALSE}
+#inizializzazione librerie
+library(tidygraph)
+library(igraph)
+library(ggraph)
+library(tidyverse)
+library(ggplot2)
+```
+
+```{r message=FALSE, warning=FALSE}
+
+#lettura dei dati
+graphNodes = read.csv("data/nodes.csv")
+graphEdges = read.csv("data/ties.csv")
+
+terroristsTiesGraph = tbl_graph(nodes = graphNodes, edges = graphEdges, directed = FALSE)
+
+#rappresentazione della rete
+set.seed(16)
+ggraph(terroristsTiesGraph, layout = "fr") + 
+  geom_edge_link(alpha = 0.3, color = "gray40") + 
+  geom_node_point(size = 3, color = "#2a9d8f") + 
+  geom_node_text(aes(label = name), repel = TRUE, size = 2.5) +
+  theme_void()
+
+```
+
+### Punto 1
+
+Il primo obiettivo è quello di sfruttare le **k-connected components** per trovare, all'interno del grafo, i gruppi di terroristi più coesi, al fine di "attaccare" la rete per testarne la resilienza.
+
+Verranno calcolate tutte le connected components, utilizzando la funzione *cohesive_blocks*: verranno poi rappresentate nel grafo le componenti connesse all'aumentare di **k** per comprendere quali siano effettivamente i gruppi più coesi. 
+
+```{r message=FALSE, warning=FALSE}
+
+#calcolo delle k-connected components -> cohesive blocks
+cohesiveBlocks = cohesive_blocks(terroristsTiesGraph)
+cohesiveBlocks
+
+#rappresentazione gerarchica dei blocchi
+plot_hierarchy(cohesiveBlocks)
+```
+
+Notiamo come siano presenti due componenti connnesse con coesione pari a 10, entrambe formate da 11 nodi. Visualizziamo ora le componenti per comprendere quali terroristi compongano ciascuna delle componenti connesse più rilevanti, quindi quelle con i valori di k più elevati. 
+
+Rapppresento nel grafo le due componenti di coesione 10 in quanto sono quelle con il valore di k maggiore. Per una maggiore pulizia nel grafo elimino le etichette e il colore dai nodi non coinvolti.
+
+```{r message=FALSE, warning=FALSE}
+
+#componenti B13 e B14
+b13Nodes = as.numeric(blocks(cohesiveBlocks)[[13]])
+b14Nodes = as.numeric(blocks(cohesiveBlocks)[[14]])
+
+#distinguo i nodi comuni 
+common = intersect(b13Nodes, b14Nodes)
+only13 = setdiff(b13Nodes, b14Nodes)
+only14 = setdiff(b14Nodes, b13Nodes)
+nodesk10 = union(only13, only14) 
+
+#colori per ogni componente
+V(terroristsTiesGraph)$group = "Other"
+V(terroristsTiesGraph)$group[common] = "Both in b13 and 14"
+V(terroristsTiesGraph)$group[only13] = "Only in b13"
+V(terroristsTiesGraph)$group[only14] = "Only in b14"
+palette = c("Other" = "gray70", "Both in b13 and 14" = "#8338ec", "Only in b13" = "#2a9d8f", "Only in b14" = "#f4a261")
+
+#etichette solo nei nodi considerati
+nodeNames <- V(terroristsTiesGraph)$name
+if (is.null(nodeNames)) nodeNames = as.character(1:vcount(terroristsTiesGraph))
+nodeLabels <- ifelse(as.numeric(V(terroristsTiesGraph)) %in% nodesk10, nodeNames, "")
+
+set.seed(16)
+ggraph(terroristsTiesGraph, layout = "fr") + 
+  geom_edge_link(alpha = 0.2, color = "gray40") + 
+  geom_node_point(aes(color = group), size = 3.5) + 
+  scale_color_manual(name = "Components (k = 10)", values = palette) +
+  geom_node_text(aes(label = nodeLabels), repel = TRUE, size = 2.5) +
+  labs(title = "Cohesion on the Network", subtitle = "Most cohesive groups of terrorists (10-connected components)") +
+  theme_void()
+
+```
+
+### Punto 2
+
+Si vuole ora testare la **resilienza** della rete, rimuovendo i nodi secondo una determinata strategia al fine di disconnettere il grafo. I parametri che utilizzeremo saranno gli stessi visti a lezione: si vuole attaccare la rete fino a rimuovere il 50% degli archi. Verrà utilizzata la funzione *percolate* (il codice verrà omesso nel rendering finale in quanto esattamente identico a quello visto a lezione) con le diverse strategie, ovvero **randomicamente**, secondo **il grado** dei nodi, secondo il valore di **PageRank**, oppure secondo le misure di **betweeness** e **centrality**.
+
+Le differenti strategie verranno poi visualizzate im un grafico riassuntivo per comprendere come si è comportata la rete nei diversi scenari.
+
+```{r message=FALSE, warning=FALSE, echo=FALSE}
+
+#funzione percolate
+percolate = function(g, size, d) {
+  giant = vector()
+  # initial size of giant component
+  c = components(g)
+  giant[1] = max(c$csize)
+  # find vital nodes
+  names(d) = 1:length(d)
+  d = sort(d, decreasing=TRUE)
+  vital = as.integer(names(d[1:size]))
+  # compoute size of giant component after incremental removal 
+  for (i in 1:size) {
+    c = components(delete_vertices(g, vital[1:i]))
+    giant[i+1] = max(c$csize)
+  }
+  return(giant)
+}
+
+```
+
+```{r message=FALSE, warning=FALSE}
+
+#strategie di attacco della rete
+
+# resilience
+size = vcount(terroristsTiesGraph)/2
+# random
+rand = percolate(terroristsTiesGraph, size, d = sample(V(terroristsTiesGraph), size))    
+# degree
+deg = percolate(terroristsTiesGraph, size, d = degree(terroristsTiesGraph))    
+# pagerank
+pr = percolate(terroristsTiesGraph, size, d=page_rank(terroristsTiesGraph)$vector)    
+# betweenness
+bet = percolate(terroristsTiesGraph, size, d = betweenness(terroristsTiesGraph))    
+# closeness
+clo = percolate(terroristsTiesGraph, size, d = closeness(terroristsTiesGraph))
+
+```
+
+I dati ottenuti verranno prima sintetizzati in un DataFrame che verrà utilizzato come punto di partenza per il plot riassuntivo, costruito con *ggplot*
+
+```{r  message=FALSE, warning=FALSE}
+
+#sintesi
+resilienceDF <- data.frame(
+  removed = 0:size,
+  Degree = deg,
+  PageRank = pr,
+  Betweenness = bet,
+  Closeness = clo,
+  Random = rand
+)
+
+finalDF <- pivot_longer(
+  resilienceDF,
+  cols = -removed,
+  names_to = "Strategy",
+  values_to = "GiantComponentSize"
+)
+
+#rappresentazione
+
+palette = c(
+    "Degree"      = "#e63946",
+    "Betweenness" = "#8338ec",
+    "PageRank"    = "#2a9D8f",
+    "Closeness"   = "#f4a261",
+    "Random"      = "#6c757d"
+)
+
+ggplot(finalDF, aes(x = removed, y = GiantComponentSize, color = Strategy)) +
+  geom_hline(yintercept = vcount(terroristsTiesGraph) / 2, linetype = "dashed", color = "gray40", linewidth = 0.7) +
+  annotate("text", x = size, y = vcount(terroristsTiesGraph) / 2, label = "50% of nodes", 
+           vjust = -0.6, hjust = 1, size = 3.5, color = "gray40") +
+  geom_line(linewidth = 1.1, alpha = 0.9) +
+  scale_color_manual(values = palette) +
+  labs( title = "Network Robustness",
+        subtitle = "Impact of percolation strategies on the network's resilience",
+        x = "Number of removed nodes",
+        y = "Size of giant component",
+        color = "Removal Strategy") +
+  theme_minimal()
+
+```
+
+Dal grafico ottenuto vediamo come le strategie più efficienti per attaccare a rete siano il **PageRank** e la **Degree Centrality**. Dal punto 1 abbiamo ottenuto delle componenti connesse molto forti (k = 10), quindi rimuovendo i nodi appartenenti a quelle due componenti si riesce velocemente ad intaccare la resilienza della rete. 
+
+Ciò si può notare osservando le linee di PageRank e Degree in corrispondenza del numero di nodi pari a 5: in quel punto la dimensione della giant component scende molto, ciò evidenzia il fatto che è stato rimosso uno dei nodi **hub**, che manteneva un numero alto di connessioni attive (degree) oppure un valore molto alto di PageRank.
+
+
